@@ -117,7 +117,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 <body>
 
 <header>
-  <h1>Звіт <span>FPV</span><span class="ver">v0.94</span></h1>
+  <h1>Звіт <span>FPV</span><span class="ver">v0.95</span></h1>
   <button class="gear" onclick="openSettings()">⚙ Мої дані</button>
 </header>
 
@@ -293,6 +293,10 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
   </div>
   <div class="card" id="r-card">
     <label>Дата звіту</label><input type="date" id="r-date">
+    <div class="seg" id="r-stock-at" style="display:none;margin:10px 0 0">
+      <button data-a="end" class="on">На кінець доби</button>
+      <button data-a="cut">На 18:00</button>
+    </div>
     <div id="r-loss-wrap"><label>Втрати противника</label><input id="r-losses" list="loss-opts" placeholder="уточнюються"></div>
   </div>
   <div id="r-out"></div>
@@ -582,6 +586,7 @@ function normalizeState(s){
   if(!s||typeof s!=='object')s={};
   if(!s.settings||typeof s.settings!=='object')s.settings={unit:'',position:''};
   ['flights','ammo','drones','gear','nbg','rem','fuel','stockLog','deliveries'].forEach(k=>{if(!Array.isArray(s[k]))s[k]=[];});
+  if(s.stockDays!==undefined&&(!s.stockDays||typeof s.stockDays!=='object'||Array.isArray(s.stockDays)))delete s.stockDays;
   return s;
 }
 
@@ -716,6 +721,7 @@ let storageWarned=false;
 function save(){
   // ремфонд: запис без бортів (0) не тримаємо — несправність стосувалась саме тих бортів
   if(Array.isArray(S.rem)&&S.rem.some(i=>!(i.qty>0)))S.rem=S.rem.filter(i=>i.qty>0);
+  try{recordStockDay();}catch(e){} // історія наявності не має заважати збереженню
   mem=S;
   try{
     const json=JSON.stringify(S);
@@ -2661,30 +2667,90 @@ document.getElementById('r-losses').addEventListener('input',()=>{
   const ta=document.getElementById('r-text');
   if(ta){const t=buildReport(date);if(t){ta.value=t;ta.style.height='auto';ta.style.height=(ta.scrollHeight+4)+'px';}}
 });
-function buildStockReport(date,noHeader){
+/* ===== історія наявності (v0.95): що було на складі на кінець доби і на час подачі звіту =====
+   S.stockDays = { 'РРРР-ММ-ДД': { e: знімок на кінець доби, c?: знімок на час розділу звітів | 1 } }
+   Знімок — лише позиції з кількістю > 0, без id: {u,p, d,n,r,a,g,f: [[назва,к-сть,од.?,серійник/несправність?]]}.
+   Запис за сьогодні оновлюється при кожному збереженні; день без змін не пишемо — тягнеться попередній.
+   c=1 — «як на кінець доби» (до часу розділу); після часу розділу c фіксується — як різниця від e (лише розділи,
+   що відрізняються; так менше місця); c немає — до часу розділу того дня змін не було (тягнеться попередній день). */
+const STOCKDAYS_KEEP=90;
+const isoOf=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+function stockSnap(){
+  const pick=(arr,extra)=>(arr||[]).filter(i=>i&&i.qty>0).map(i=>{const r=[String(i.name),+i.qty];const u=i.unit||'',x=extra?String(i[extra]||''):'';
+    if(u||x)r.push(u);if(x)r.push(x);return r;});
+  const o={},put=(k,v)=>{if(v.length)o[k]=v;};   // порожні розділи не пишемо — менше місця
+  put('d',pick(S.drones));put('n',pick(S.nbg));put('r',pick(S.rem,'fault'));put('a',pick(S.ammo));put('g',pick(S.gear,'sn'));put('f',pick(S.fuel));
+  if(S.settings.unit)o.u=S.settings.unit;
+  if(S.settings.position)o.p=S.settings.position;
+  return o;
+}
+const SNAP_KEYS=['d','n','r','a','g','f','u','p'];
+const snapEmpty=v=>v===undefined||v===null||v===''||(Array.isArray(v)&&!v.length);
+function snapDiff(full,base){const o={};SNAP_KEYS.forEach(k=>{if(JSON.stringify(snapEmpty(full[k])?null:full[k])!==JSON.stringify(snapEmpty(base[k])?null:base[k]))o[k]=snapEmpty(full[k])?(k==='u'||k==='p'?'':[]):full[k];});return o;}
+function snapApply(base,diff){const o={};SNAP_KEYS.forEach(k=>{const v=Object.prototype.hasOwnProperty.call(diff,k)?diff[k]:base[k];if(!snapEmpty(v))o[k]=v;});return o;}
+function recordStockDay(){
+  const now=new Date(),day=isoOf(now),mins=now.getHours()*60+now.getMinutes();
+  if(!S.stockDays||typeof S.stockDays!=='object'||Array.isArray(S.stockDays))S.stockDays={};
+  const sd=S.stockDays,snap=stockSnap(),js=JSON.stringify(snap),ent=sd[day];
+  if(!ent||typeof ent!=='object'){
+    const keys=Object.keys(sd).filter(k=>k<day&&sd[k]&&sd[k].e).sort();
+    // від кінця попереднього запису нічого не змінилось — день не пишемо
+    if(keys.length&&JSON.stringify(sd[keys[keys.length-1]].e)===js)return;
+    // раз на новий день — прибираємо старе (лишаємо один запис старший за межу: від нього тягнуться дні після)
+    const lim=isoOf(new Date(now.getTime()-(STOCKDAYS_KEEP-1)*864e5)); // 90 днів разом із сьогодні
+    const old=Object.keys(sd).filter(k=>k<lim).sort();
+    old.slice(0,-1).forEach(k=>delete sd[k]);
+    Object.keys(sd).forEach(k=>{if(!/^\d{4}-\d\d-\d\d$/.test(k)||k>day)delete sd[k];}); // сміття і «майбутнє» (збитий годинник)
+  }
+  const n={e:snap};
+  if(mins<cutMinutes())n.c=1;                                   // до часу подачі: «на час подачі» = як зараз
+  else if(ent&&ent.c!==undefined&&ent.e&&typeof ent.e==='object'){ // після: фіксуємо те, що було до нього
+    const cFull=ent.c===1?ent.e:snapApply(ent.e,ent.c&&typeof ent.c==='object'?ent.c:{});
+    n.c=snapDiff(cFull,snap);
+  }
+  sd[day]=n;
+}
+// знімок за дату: mode 'end' — на кінець доби, 'cut' — на час подачі звіту; null — не збережено
+function stockAt(day,mode){
+  const sd=S.stockDays&&typeof S.stockDays==='object'?S.stockDays:{};
+  const ok=k=>/^\d{4}-\d\d-\d\d$/.test(k)&&sd[k]&&typeof sd[k].e==='object';
+  const ent=ok(day)?sd[day]:null;
+  if(ent&&mode==='cut'&&ent.c!==undefined)return ent.c===1?ent.e:(ent.c&&typeof ent.c==='object'?snapApply(ent.e,ent.c):null);
+  if(ent&&mode!=='cut')return ent.e;
+  const prev=Object.keys(sd).filter(k=>k<day&&ok(k)).sort().pop();
+  return prev?sd[prev].e:null;
+}
+const stockFirstDay=()=>Object.keys(S.stockDays||{}).filter(k=>/^\d{4}-\d\d-\d\d$/.test(k)).sort()[0]||'';
+function expandSnap(o){
+  const ex=(a,extra)=>(Array.isArray(a)?a:[]).filter(r=>Array.isArray(r)&&r[0]&&+r[1]>0).map(r=>{const i={name:String(r[0]),qty:+r[1]};if(r[2])i.unit=String(r[2]);if(extra&&r[3])i[extra]=String(r[3]);return i;});
+  return {drones:ex(o.d),nbg:ex(o.n),rem:ex(o.r,'fault'),ammo:ex(o.a),gear:ex(o.g,'sn'),fuel:ex(o.f),unit:o.u||'',position:o.p||''};
+}
+// src — знімок з історії (expandSnap); без нього — поточний склад
+function buildStockReport(date,noHeader,src){
+  const st=src||{drones:S.drones,nbg:S.nbg,rem:S.rem,ammo:S.ammo,gear:S.gear,fuel:S.fuel,unit:S.settings.unit,position:S.settings.position};
   const bySort=a=>a.slice().sort((x,y)=>y.qty-x.qty||x.name.localeCompare(y.name,'uk'));
   const u=i=>(i.unit||'шт')+'.';
   let lines=[];
   if(!noHeader){
     lines.push(fmtDate(date));
-    if(S.settings.unit)lines.push(S.settings.unit);
-    if(S.settings.position)lines.push('Позиція: '+S.settings.position);
+    if(st.unit)lines.push(st.unit);
+    if(st.position)lines.push('Позиція: '+st.position);
     const crew807=crewFor(date);if(crew807)lines.push("Екіпаж: "+crew807);
     lines.push('');
   }
   lines.push('ДРОНИ ОПТОВОЛОКНО:');
   lines.push('');
-  const dr=bySort(S.drones.filter(i=>i.qty>0));
+  const dr=bySort((st.drones||[]).filter(i=>i.qty>0));
   if(dr.length)dr.forEach(i=>lines.push(`•${i.name} - ${i.qty} ${u(i)}`));
   else lines.push('•—');
-  const nbg=bySort((S.nbg||[]).filter(i=>i.qty>0));
+  const nbg=bySort((st.nbg||[]).filter(i=>i.qty>0));
   if(nbg.length){
     lines.push('');
     lines.push('НЕ БГ:');
     nbg.forEach(i=>lines.push(`•${i.name} - ${i.qty} ${u(i)}`));
   }
   // ремфонд — лише якщо є борти; несправність у дужках (так само розбирається при прийманні позиції)
-  const rem=(S.rem||[]).filter(i=>i.qty>0).sort((a,b)=>a.name.localeCompare(b.name,'uk')||String(a.fault||'').localeCompare(String(b.fault||''),'uk'));
+  const rem=(st.rem||[]).filter(i=>i.qty>0).sort((a,b)=>a.name.localeCompare(b.name,'uk')||String(a.fault||'').localeCompare(String(b.fault||''),'uk'));
   if(rem.length){
     lines.push('');
     lines.push('РЕМФОНД:');
@@ -2693,7 +2759,7 @@ function buildStockReport(date,noHeader){
   lines.push('');
   lines.push('БК:');
   lines.push('');
-  const ammo=bySort(S.ammo.filter(i=>i.qty>0));
+  const ammo=bySort((st.ammo||[]).filter(i=>i.qty>0));
   if(ammo.length)ammo.forEach(i=>lines.push(`•${i.name} - ${i.qty} ${u(i)}`));
   else lines.push('•—');
   lines.push('');
@@ -2701,13 +2767,13 @@ function buildStockReport(date,noHeader){
   lines.push('');
   lines.push('ОБЛАДНАННЯ:');
   lines.push('');
-  const gr=bySort(S.gear.filter(i=>i.qty>0));
+  const gr=bySort((st.gear||[]).filter(i=>i.qty>0));
   if(gr.length)gr.forEach(i=>{
     if(i.sn)lines.push(`•${i.name} s/n: ${i.sn}`+(i.qty>1?` - ${i.qty} ${u(i)}`:''));
     else lines.push(`•${i.name} - ${i.qty} ${u(i)}`);
   });
   else lines.push('•—');
-  const fuel=bySort((S.fuel||[]).filter(i=>i.qty>0));
+  const fuel=bySort((st.fuel||[]).filter(i=>i.qty>0));
   if(fuel.length){
     lines.push('');
     lines.push('ПАЛИВО:');
@@ -2759,7 +2825,8 @@ function parseCut(v){
 }
 function setCutLabels(){const rs=document.getElementById('r-seg');if(!rs)return;const cs=cutLabel();
   rs.querySelector('[data-m="before"]').textContent='До '+cs;
-  rs.querySelector('[data-m="after"]').textContent='Після '+cs;}
+  rs.querySelector('[data-m="after"]').textContent='Після '+cs;
+  const ra=document.getElementById('r-stock-at');if(ra)ra.querySelector('[data-a="cut"]').textContent='На '+cs;}
 const flMin=t=>{const m=(t||'').match(/^(\d{1,2}):(\d{2})$/);return m?+m[1]*60+ +m[2]:null;};
 function buildReport(date,part){
   const cut=cutMinutes();
@@ -2820,13 +2887,39 @@ document.getElementById('r-seg').addEventListener('click',e=>{
   document.getElementById('r-loss-wrap').style.display=(rMode==='stock'||rMode==='deliv')?'none':'block';
   renderReport();
 });
+// «Наявність»: на кінець доби (сьогодні — зараз) чи на час подачі звіту; вибір памʼятаємо
+document.getElementById('r-stock-at').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  uiState.stockAt=b.dataset.a==='cut'?'cut':'end';saveUi();renderReport();
+});
 function renderReport(){
   setCutLabels(); // після відновлення з копії чи змін в іншій вкладці час розділу міг змінитись
   const date=document.getElementById('r-date').value||todayISO();
   document.getElementById('r-date').value=date;
   document.getElementById('r-losses').value=(S.losses&&S.losses[date])||'';
-  let t;
-  if(rMode==='stock')t=buildStockReport(date);
+  let t,stockNote='';
+  const ra=document.getElementById('r-stock-at');
+  ra.style.display=rMode==='stock'?'flex':'none';
+  if(rMode==='stock'){
+    // минула дата — з історії наявності; сьогодні — «зараз» або на час подачі (якщо він уже минув)
+    const at=uiState.stockAt==='cut'?'cut':'end',today=todayISO(),past=date<today;
+    ra.querySelector('[data-a="end"]').textContent=past?'На кінець доби':'Зараз';
+    ra.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.a===at));
+    const now=new Date(),afterCut=now.getHours()*60+now.getMinutes()>=cutMinutes();
+    if(!past&&(at==='end'||date>today||!afterCut)){
+      t=buildStockReport(date);
+      stockNote=at==='cut'&&!afterCut&&date===today?`${cutLabel()} ще не настала — це поточна наявність. `:'';
+    }else{
+      const snap=stockAt(date,at);
+      if(!snap){
+        const fd=stockFirstDay();
+        document.getElementById('r-out').innerHTML=`<div class="empty">Наявність ${at==='cut'?'на '+cutLabel():'на кінець доби'} ${fmtDate(date)} не збережена.<br>${fd?'Застосунок запамʼятовує її з '+fmtDate(fd)+' (останні '+STOCKDAYS_KEEP+' днів).':'Застосунок почне запамʼятовувати її з наступної зміни на складі.'}</div>`;
+        return;
+      }
+      t=buildStockReport(date,false,expandSnap(snap));
+      stockNote=`Наявність ${at==='cut'?'на '+cutLabel():'на кінець доби'} ${fmtDate(date)}${past?' — як запамʼятав застосунок того дня':''}. `;
+    }
+  }
   else if(rMode==='deliv')t=buildDelivReport(date);
   else if(rMode==='before'||rMode==='after')t=buildReport(date,rMode);
   else t=buildReport(date);
@@ -2836,8 +2929,8 @@ function renderReport(){
     <button class="btn" onclick="copyText(document.getElementById('r-text').value)">📋 Скопіювати звіт</button>
     <button class="btn sec" onclick="shareReport()">↗ Поділитися (месенджер)</button>
     <button class="btn sec" onclick="saveReportFile()">⬇ Зберегти як файл</button>
-    <p class="note">${rMode==='stock'
-      ?'Наявність береться з поточних залишків складу. Текст можна правити перед відправкою.'
+    <p class="note" id="r-note">${rMode==='stock'
+      ?(stockNote||'Наявність береться з поточних залишків складу. ')+'Текст можна правити перед відправкою.'
       :(rMode==='before'||rMode==='after')
       ?'Тільки вильоти за цей проміжок. Наявність — окремим звітом.'
       :'Текст можна правити прямо тут перед відправкою. Постійні зміни — через редагування вильоту у вкладці «Вильоти».'}</p>`;
