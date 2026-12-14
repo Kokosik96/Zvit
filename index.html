@@ -107,7 +107,8 @@ dialog{background:var(--panel);color:var(--txt);border:1px solid var(--line);bor
 dialog::backdrop{background:rgba(0,0,0,.6)}
 .toast{position:fixed;bottom:86px;left:50%;transform:translateX(-50%);background:var(--accent-dk);
   border:1px solid var(--accent);color:var(--accent);padding:10px 18px;border-radius:10px;font-size:14.5px;
-  opacity:0;transition:opacity .25s;pointer-events:none;z-index:50;white-space:nowrap}
+  opacity:0;transition:opacity .25s;pointer-events:none;z-index:50;white-space:normal;
+  width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;text-align:center}
 .toast.on{opacity:1}
 .note{font-size:12.5px;color:var(--muted);margin-top:8px}
 .badge{font-size:11.5px;border:1px solid var(--line);border-radius:6px;padding:2px 7px;color:var(--muted)}
@@ -117,7 +118,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 <body>
 
 <header>
-  <h1>Звіт <span>FPV</span><span class="ver">v0.95</span></h1>
+  <h1>Звіт <span>FPV</span><span class="ver">v0.96</span></h1>
   <button class="gear" onclick="openSettings()">⚙ Мої дані</button>
 </header>
 
@@ -255,7 +256,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     </datalist>
     <div id="s-sn-wrap" style="display:none">
       <label>Серійний номер (якщо є)</label>
-      <input id="s-sn" placeholder="напр. 4587-А23" style="font-family:var(--mono)">
+      <input id="s-sn" placeholder="напр. 4587-А23" autocapitalize="characters" autocorrect="off" spellcheck="false" style="font-family:var(--mono)">
     </div>
     <div id="s-fault-wrap" style="display:none">
       <label>Несправність</label>
@@ -442,13 +443,18 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
       <div><label>К-сть</label><input id="d-qty" type="number" value="1" min="0" inputmode="numeric"></div>
       <div style="flex:.7"><label>Од.</label><input id="d-unit" list="unit-opts" placeholder="шт"></div>
     </div>
+    <div id="d-sn-wrap" style="display:none">
+      <label>Серійний номер <span style="color:var(--muted)">— кілька через кому</span></label>
+      <input id="d-sn" list="deliv-sns" placeholder="напр. 4587-А23" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" onpaste="snPaste(event)" style="font-family:var(--mono)">
+      <datalist id="deliv-sns"></datalist>
+    </div>
     <datalist id="deliv-names"></datalist>
     <label>Примітка (від кого / куди)</label>
     <input id="d-note" placeholder="напр. від старшини / на технічку">
     <button class="btn" onclick="addDeliv()">✚ Записати</button>
   </div>
   <h2><span id="deliv-day-pre">Доставка за</span> <span id="deliv-day-label"></span></h2>
-  <input id="deliv-search" placeholder="🔍 пошук по всіх доставках: назва, примітка, дата…" oninput="renderDeliv()" style="margin-bottom:10px">
+  <input id="deliv-search" placeholder="🔍 пошук по всіх датах: назва, серійник…" oninput="renderDeliv()" style="margin-bottom:10px">
   <div id="deliv-list"></div>
 
   <h2>Звіт доставки за період</h2>
@@ -545,7 +551,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     <div><label>К-сть</label><input id="e-qty" type="number" min="0" inputmode="numeric"></div>
     <div><label>Од.</label><input id="e-unit" list="unit-opts" placeholder="шт"></div>
   </div>
-  <div id="e-sn-wrap"><label>Серійний номер</label><input id="e-sn" style="font-family:var(--mono)"></div>
+  <div id="e-sn-wrap"><label>Серійний номер</label><input id="e-sn" autocapitalize="characters" autocorrect="off" spellcheck="false" style="font-family:var(--mono)"></div>
   <div id="e-fault-wrap" style="display:none"><label>Несправність</label><input id="e-fault" list="fault-opts" maxlength="120"></div>
   <button class="btn" onclick="saveStockEdit()">Зберегти</button>
   <button class="btn sec" onclick="dlgStock.close()">Скасувати</button>
@@ -1039,7 +1045,28 @@ function fillDelivNames(){
     (S.deliveries||[]).filter(d=>d.kind===kind).forEach(d=>set.add(d.name));
   }
   dl.innerHTML=[...set].sort((a,b)=>a.localeCompare(b,'uk')).map(n=>`<option value="${esc(n)}"></option>`).join('');
+  // майно: підказка серійників зі складу (зручно, коли щось виїжджає)
+  const ds=document.getElementById('deliv-sns');
+  if(ds)ds.innerHTML=kind==='gear'?(S.gear||[]).filter(i=>i.sn).sort((a,b)=>(b.qty>0)-(a.qty>0)||String(a.name||'').localeCompare(String(b.name||''),'uk'))
+    .map(i=>`<option value="${esc(i.sn)}">${esc(i.name)}${i.qty>0?'':' · 0 шт.'}</option>`).join(''):'';
+  const sw=document.getElementById('d-sn-wrap');if(sw)sw.style.display=kind==='gear'?'block':'none';
 }
+// серійники доставки (для звітів і списку) — лише рядки, на випадок зіпсованих даних
+const delivSns=d=>Array.isArray(d&&d.sns)?d.sns.filter(x=>typeof x==='string'&&x):[];
+// вставили список стовпчиком — у рядковому полі переноси злиплись би; робимо з них коми
+function snPaste(e){
+  try{
+    const cd=e.clipboardData||window.clipboardData,t=cd.getData('text/plain')||cd.getData('text');
+    if(!t||!/[\r\n]/.test(t))return;
+    e.preventDefault();
+    const el=e.target,v=t.split(/[\r\n]+/).map(x=>x.trim()).filter(Boolean).join(', ');
+    const a=el.selectionStart??el.value.length,b=el.selectionEnd??a;
+    el.value=el.value.slice(0,a)+v+el.value.slice(b);
+    el.setSelectionRange(a+v.length,a+v.length);
+  }catch(err){}
+}
+// серійники з поля доставки: через кому, крапку з комою або з нового рядка; без повторів
+const parseSns=v=>{const seen=new Set();return String(v||'').split(/[,;\n]+/).map(x=>x.trim().replace(/\s+/g,' ')).filter(x=>{const k=snKey(x);if(!k||seen.has(k))return false;seen.add(k);return true;});};
 function onDelivKindChange(){
   fillDelivNames();
   const inp=document.getElementById('d-name');
@@ -1047,29 +1074,65 @@ function onDelivKindChange(){
   const k=document.getElementById('d-kind').value;
   inp.placeholder={ammo:'напр. МОА композит 61',drones:'напр. Інквізитор 10/15 км день',
     fuel:'напр. бензин',gear:'напр. Патч-корд',nbg:'назва дрона',rem:'назва дрона',other:'напр. вода'}[k]||'назва';
+  document.getElementById('d-sn').value='';
 }
 function addDeliv(){
   const date=document.getElementById('d-date').value||todayISO();
   const dir=document.getElementById('d-dir').value;
   const kind=document.getElementById('d-kind').value;
   const apply=document.getElementById('d-apply').value==='1'&&kind!=='other';
-  const name=document.getElementById('d-name').value.trim().replace(/\s+/g,' ');
-  const qty=Math.max(0,parseInt(document.getElementById('d-qty').value)||0);
+  let name=document.getElementById('d-name').value.trim().replace(/\s+/g,' ');
+  let qty=Math.max(0,parseInt(document.getElementById('d-qty').value)||0);
   const unit=(document.getElementById('d-unit').value.trim()||'шт').replace(/\.$/,'');
   const note=document.getElementById('d-note').value.trim();
+  // майно з серійниками: кожен серійник — одна річ, кількість = скільки серійників
+  let sns=kind==='gear'?parseSns(document.getElementById('d-sn').value):[];
+  const typedQty=qty;
+  if(sns.length)qty=sns.length;
+  // виїхало з серійником: назву можна не писати — береться з позиції на складі
+  if(!name&&sns.length&&dir==='out'){
+    const nm=[...new Map((S.gear||[]).filter(i=>i.sn&&i.qty>0&&sns.some(x=>snKey(x)===snKey(i.sn))).map(i=>[nkey(i.name),i.name])).values()];
+    if(nm.length>1){toast(`Серійники з різних позицій (${nm.join(', ')}) — впиши назву або запиши кожну окремо`,5000);return;}
+    if(!nm.length){toast('Такого серійника нема на складі — впиши назву',4000);return;}
+    name=nm[0];
+  }
   if(!name){toast('Введи назву');return;}
   if(!qty){toast('Вкажи кількість');return;}
-  let appliedQty=0,itemId='',warn=''; // warn — щоб попередження не перекрилось «Записано»
-  const remTaken=[];
+  let appliedQty=0,itemId='',itemSn='',warn=''; // warn — щоб попередження не перекрилось «Записано»
+  const remTaken=[],snMoved=[];
   if(apply){
     const list=S[kind]||(S[kind]=[]);
     const same=i=>nkey(i.name)===nkey(name);
-    if(dir==='in'){
+    if(sns.length){
+      // річ = назва + серійник. Спершу перевіряємо всі серійники й лише тоді чіпаємо склад: або всі, або жоден
+      const bad=[],plan=[];
+      sns.forEach(sn=>{
+        const its=list.filter(i=>same(i)&&i.sn&&snKey(i.sn)===snKey(sn)),here=its.find(i=>i.qty>0);
+        if(dir==='in'){
+          if(here)bad.push(here.sn+' уже є на складі');               // та сама річ двічі не приїжджає
+          else plan.push({sn:its[0]?its[0].sn:sn,it:its[0]||null});   // колись уже була й виїхала — та сама позиція
+        }else if(here)plan.push({sn:here.sn,it:here});
+        else{
+          const other=list.find(i=>i.sn&&snKey(i.sn)===snKey(sn)&&i.qty>0);
+          bad.push(other?`${other.sn} на складі як «${other.name}»`:its.length?its[0].sn+' уже виїхав':sn+' нема на складі');
+        }
+      });
+      if(bad.length){toast(bad.join('; ')+'. Перевір — або запиши з «Оновити склад?» → Ні',6000);return;}
+      plan.forEach(pl=>{
+        let it=pl.it,c=0;
+        if(dir==='in'){if(it)it.qty+=1;else{it={id:uid(),name,qty:1,sn:pl.sn};if(unit!=='шт')it.unit=unit;list.push(it);c=1;}}
+        else it.qty-=1;
+        snMoved.push(c?{sn:pl.sn,id:it.id,c:1}:{sn:pl.sn,id:it.id}); // c — позицію створив цей запис
+      });
+      sns=plan.map(pl=>pl.sn); // написання — як на складі
+      appliedQty=snMoved.length;
+      logStock(dir==='in'?'доставка (приїхало)':'доставка (виїхало)',kind,name,dir==='in'?appliedQty:-appliedQty,(note?note+' · ':'')+'SN: '+sns.join(', '));
+    }else if(dir==='in'){
       // ремфонд: борт без несправності не зливаємо з бортами, де несправність уже вказана
       let it=kind==='rem'?list.find(i=>same(i)&&!i.sn&&!i.fault):list.find(i=>same(i)&&!i.sn);
       if(it){it.qty+=qty;}
       else{it={id:uid(),name,qty};if(unit!=='шт')it.unit=unit;if(kind==='rem')it.fault='';list.push(it);}
-      if(kind==='rem')itemId=it.id;
+      if(kind==='rem'||kind==='gear')itemId=it.id; // точно знаємо, який запис чіпали (для відкату)
       appliedQty=qty;
       logStock('доставка (приїхало)',kind,name,qty,note);
     }else if(kind==='rem'){
@@ -1086,6 +1149,14 @@ function addDeliv(){
     }else{
       // шукаємо будь-яку позицію з такою назвою (з серійником теж)
       let it=list.find(i=>same(i)&&!i.sn)||list.find(same);
+      if(kind==='gear'){
+        // майно без серійника в полі: спершу позиція без серійника; якщо на складі лише речі з серійниками —
+        // одна є одна, а з кількох не вгадуємо, яку саме забрали
+        const pos=list.filter(i=>same(i)&&i.qty>0);
+        if(!pos.some(i=>!i.sn)&&pos.length>1){toast(`У «${pos[0].name}» на складі кілька серійників — впиши, який виїхав: ${pos.map(i=>i.sn).join(', ')}`,6000);return;}
+        it=pos.find(i=>!i.sn)||pos[0]||it;
+        if(it){itemId=it.id;if(it.sn)itemSn=it.sn;}
+      }
       if(!it){warn='«'+name+'» немає на складі — записано без списання';}
       else{
         const take=Math.min(it.qty,qty);
@@ -1097,16 +1168,21 @@ function addDeliv(){
   }
   if(!S.deliveries)S.deliveries=[];
   const rec={id:uid(),date,dir,kind,name,qty,unit,note,applied:apply,appliedQty};
-  if(itemId)rec.itemId=itemId; // ремфонд, приїхало: точно знаємо, який запис чіпали (для відкату)
+  if(itemId)rec.itemId=itemId; // ремфонд (приїхало) і майно: точно знаємо, який запис чіпали (для відкату)
   if(remTaken.length)rec.remTaken=remTaken; // ремфонд, виїхало: які саме борти (несправності) списано — для відкату
+  if(itemSn)rec.itemSn=itemSn; // майно: забрали річ із серійником без поля — щоб відкат повернув саме її
+  if(sns.length)rec.sns=sns;     // майно: серійники — у список і звіти
+  if(snMoved.length)rec.snMoved=snMoved; // які саме речі рухали склад — для відкату
   S.deliveries.unshift(rec);
   if(S.deliveries.length>DELIV_MAX)S.deliveries.length=DELIV_MAX;
   document.getElementById('d-name').value='';
   document.getElementById('d-qty').value=1;
   document.getElementById('d-unit').value='';
   document.getElementById('d-note').value='';
+  document.getElementById('d-sn').value='';
   save();renderDeliv();renderStock();fillSelects();
-  if(warn)toast(warn,4000);else toast(dir==='in'?'Записано: приїхало':'Записано: виїхало');
+  if(warn)toast(warn,4000);
+  else toast((dir==='in'?'Записано: приїхало':'Записано: виїхало')+(sns.length?` · ${sns.length} шт. за серійниками${typedQty>1&&typedQty!==sns.length?` (у полі було ${typedQty})`:''}`:''),sns.length?3500:undefined);
 }
 function delDeliv(id){
   const d=(S.deliveries||[]).find(x=>x.id===id);if(!d)return;
@@ -1115,18 +1191,39 @@ function delDeliv(id){
   const roll=aq&&!d.settled;
   const back=roll?`\n\nСклад буде повернуто до попереднього стану (${aq} ${d.unit||'шт'}).`
     :(aq?'\n\nСклад не зміниться: запис зроблено до останнього приймання позиції.':'');
-  if(!confirm(`Видалити запис «${d.name} — ${d.qty} ${d.unit||'шт'}»?${back}`))return;
+  const snTxt=delivSns(d).length?' s/n: '+delivSns(d).join(', '):'';
+  if(!confirm(`Видалити запис «${d.name}${snTxt} — ${d.qty} ${d.unit||'шт'}»?${back}`))return;
   if(roll&&d.kind!=='other'){
     const list=S[d.kind]||[];
-    if(d.kind==='rem'&&d.dir==='out'&&Array.isArray(d.remTaken)){
+    if(d.kind==='gear'&&Array.isArray(d.snMoved)){
+      // майно з серійниками: відкочуємо саме ті речі (за id; якщо позицію перестворили — за назвою й серійником)
+      const done=[];
+      d.snMoved.forEach(m=>{
+        if(!m||typeof m.sn!=='string'||!m.sn)return;
+        const its=list.filter(i=>i.sn&&snKey(i.sn)===snKey(m.sn)&&nkey(i.name)===nkey(d.name)),byId=list.find(i=>i.id===m.id);
+        if(d.dir==='in'){
+          const it=byId&&byId.qty>0?byId:its.find(i=>i.qty>0);
+          if(it){it.qty-=1;done.push(m.sn);
+            // позицію створив саме цей запис і вона спорожніла — прибираємо зовсім (напр., помилка в серійнику)
+            if(m.c&&it===byId&&it.qty<=0){const k=list.indexOf(it);if(k>=0)list.splice(k,1);}}
+        }
+        else{const it=byId||its[0];if(it)it.qty+=1;else list.push({id:uid(),name:d.name,qty:1,sn:m.sn});done.push(m.sn);}
+      });
+      if(done.length)logStock('відкат доставки',d.kind,d.name,d.dir==='in'?-done.length:done.length,'видалення запису · SN: '+done.join(', '));
+    }else if(d.kind==='rem'&&d.dir==='out'&&Array.isArray(d.remTaken)){
       // ремфонд: повертаємо ті самі борти з тими самими несправностями
       d.remTaken.forEach(t=>{if(t&&t.qty>0)remAdd(d.name,t.qty,cleanFault(t.fault));});
       logStock('відкат доставки',d.kind,d.name,aq,'видалення запису');
     }else{
       // ремфонд (приїхало): відкочуємо саме той запис, який міняли (у різних бортів однакова назва, але різні несправності)
-      const it=d.itemId?list.find(i=>i.id===d.itemId)
+      let it=d.itemId?list.find(i=>i.id===d.itemId)
              :list.find(i=>nkey(i.name)===nkey(d.name)&&!i.sn)
              ||list.find(i=>nkey(i.name)===nkey(d.name));
+      // майно (з v0.96 — за id): позицію відтоді видалили — повертаємо те, що виїхало, окремою позицією
+      if(!it&&d.kind==='gear'&&d.itemId&&d.dir==='out'){
+        it=list.find(i=>nkey(i.name)===nkey(d.name)&&snKey(i.sn)===snKey(d.itemSn));
+        if(!it){it={id:uid(),name:d.name,qty:0};if(d.itemSn)it.sn=d.itemSn;if(d.unit&&d.unit!=='шт')it.unit=d.unit;list.push(it);}
+      }
       if(it){
         if(d.dir==='in'){it.qty=Math.max(0,it.qty-aq);logStock('відкат доставки',d.kind,d.name,-aq,'видалення запису');}
         else{it.qty+=aq;logStock('відкат доставки',d.kind,d.name,aq,'видалення запису');}
@@ -1145,7 +1242,7 @@ function renderDeliv(){
   const q=nkey(document.getElementById('deliv-search')?.value||'');
   let arr;
   if(q){
-    arr=(S.deliveries||[]).filter(d=>nkey([d.name,d.note,KIND_LABEL[d.kind]||'',fmtDate(d.date),
+    arr=(S.deliveries||[]).filter(d=>nkey([d.name,d.note,KIND_LABEL[d.kind]||'',fmtDate(d.date),delivSns(d).join(' '),
       d.dir==='in'?'приїхало':'виїхало'].join(' ')).includes(q))
       .sort((a,b)=>b.date.localeCompare(a.date));
     if(lbl)lbl.textContent='знайдено '+arr.length;
@@ -1162,7 +1259,7 @@ function renderDeliv(){
     <div class="nm" style="font-size:14px">
       ${q?`<span style="color:var(--muted);font-family:var(--mono);font-size:12.5px">${esc(fmtDate(d.date))}</span> · `:''}<span style="color:${d.dir==='in'?'var(--green)':'var(--amber)'}">${d.dir==='in'?'▲ приїхало':'▼ виїхало'}</span>
       · ${esc(KIND_LABEL[d.kind]||d.kind)}<br>
-      ${esc(d.name)}${d.note?`<div style="font-size:12.5px;color:var(--muted)">${esc(d.note)}</div>`:''}
+      ${esc(d.name)}${delivSns(d).length?`<div style="font-family:var(--mono);font-size:12px;color:var(--muted);overflow-wrap:anywhere">SN: ${esc(delivSns(d).join(', '))}</div>`:''}${d.note?`<div style="font-size:12.5px;color:var(--muted)">${esc(d.note)}</div>`:''}
     </div>
     <div class="qty" style="min-width:auto">${d.qty} <span style="font-size:11px;color:var(--muted)">${esc(d.unit||'шт')}</span></div>
     <button class="del" onclick="delDeliv('${d.id}')">✕</button>
@@ -1179,7 +1276,7 @@ function buildDelivReport(date){
   if(!arr.length){lines.push('Рухів не було.');return lines.join('\n');}
   // порядок і назви категорій у звіті
   const CATS=[['drones','Дрони'],['nbg','Не БГ дрони'],['rem','Ремфонд'],['ammo','БК'],['gear','Майно'],['fuel','Паливо'],['other','Інше']];
-  const line=d=>`• ${d.name} - ${d.qty} ${d.unit||'шт'}.${d.note?' ('+d.note+')':''}`;
+  const line=d=>`• ${d.name}${delivSns(d).length?' s/n: '+delivSns(d).join(', '):''} - ${d.qty} ${d.unit||'шт'}.${d.note?' ('+d.note+')':''}`;
   const section=(title,list)=>{
     lines.push(title);
     if(!list.length){lines.push('• —');return;}
@@ -1221,8 +1318,9 @@ function buildDelivPeriodReport(lo,hi){
       const kind=known.includes(d.kind)?d.kind:'other';
       const unit=d.unit||'шт';
       const k=kind+'|'+nkey(d.name)+'|'+unit;
-      if(!agg[k])agg[k]={kind,name:d.name,unit,qty:0};
+      if(!agg[k])agg[k]={kind,name:d.name,unit,qty:0,sns:[]};
       agg[k].qty+=Number(d.qty)||0;
+      agg[k].sns.push(...delivSns(d)); // без злиття повторів: та сама річ, що приїхала двічі, — двічі
     });
     const items=Object.values(agg);
     let first=true;
@@ -1231,7 +1329,7 @@ function buildDelivPeriodReport(lo,hi){
       if(!its.length)return;
       if(!first)lines.push('');
       lines.push(label+':');
-      its.forEach(i=>lines.push(`• ${i.name} - ${i.qty} ${i.unit}.`));
+      its.forEach(i=>lines.push(`• ${i.name}${i.sns.length?' s/n: '+i.sns.join(', '):''} - ${i.qty} ${i.unit}.`));
       first=false;
     });
   };
