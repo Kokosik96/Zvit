@@ -118,7 +118,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 <body>
 
 <header>
-  <h1>Звіт <span>FPV</span><span class="ver">v0.96</span></h1>
+  <h1>Звіт <span>FPV</span><span class="ver">v0.97</span></h1>
   <button class="gear" onclick="openSettings()">⚙ Мої дані</button>
 </header>
 
@@ -2176,6 +2176,8 @@ function skipFuelDaily(){
 let editId=null;
 // замінник id для старих вильотів, у яких id дрона/БК не записаний
 const GHOST_ID='__old__';
+// списки вибору у формі вильоту — як у звіті наявності: від більшої кількості, однакові — за назвою; нулі внизу
+const stockSorted=list=>(Array.isArray(list)?list:[]).slice().sort((x,y)=>(Number(y.qty)||0)-(Number(x.qty)||0)||String(x.name||'').localeCompare(String(y.name||''),'uk'));
 function fillSelects(){
   const d=document.getElementById('f-drone'),a=document.getElementById('f-ammo');
   const dv=d.value,av=a.value;
@@ -2186,8 +2188,8 @@ function fillSelects(){
     ?`<option value="${esc(ef.droneId||GHOST_ID)}">⚠ ${esc(ef.droneName)} — нема на складі</option>`:'';
   const ag=(ef&&ef.ammoName&&!S.ammo.some(i=>i.id===ef.ammoId))
     ?`<option value="${esc(ef.ammoId||GHOST_ID)}">⚠ ${esc(ef.ammoName)} — нема на складі</option>`:'';
-  d.innerHTML='<option value="">— обери дрон —</option>'+dg+S.drones.map(i=>`<option value="${i.id}">${esc(i.name)} (${i.qty})</option>`).join('');
-  a.innerHTML='<option value="">— без БК —</option>'+ag+S.ammo.map(i=>`<option value="${i.id}">${esc(i.name)} (${i.qty})</option>`).join('');
+  d.innerHTML='<option value="">— обери дрон —</option>'+dg+stockSorted(S.drones).map(i=>`<option value="${i.id}">${esc(i.name)} (${i.qty})</option>`).join('');
+  a.innerHTML='<option value="">— без БК —</option>'+ag+stockSorted(S.ammo).map(i=>`<option value="${i.id}">${esc(i.name)} (${i.qty})</option>`).join('');
   d.value=dv;a.value=av;
   document.querySelectorAll('#f-ammo-x .ammo-x').forEach(r=>fillAmmoRow(r));
 }
@@ -2198,7 +2200,7 @@ function fillAmmoRow(row,val){
   // «привид»: при редагуванні старого вильоту цей БК уже видалено зі складу — показуємо як було
   const gid=row.dataset.gid||'',gname=row.dataset.gname||'';
   const ghost=(gid&&gname&&!S.ammo.some(i=>i.id===gid))?`<option value="${esc(gid)}">⚠ ${esc(gname)} — нема на складі</option>`:'';
-  sel.innerHTML='<option value="">— обери БК —</option>'+ghost+S.ammo.map(i=>`<option value="${i.id}">${esc(i.name)} (${i.qty})</option>`).join('');
+  sel.innerHTML='<option value="">— обери БК —</option>'+ghost+stockSorted(S.ammo).map(i=>`<option value="${i.id}">${esc(i.name)} (${i.qty})</option>`).join('');
   sel.value=v;
 }
 function addAmmoRow(){
