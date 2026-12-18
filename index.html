@@ -118,7 +118,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 <body>
 
 <header>
-  <h1>Звіт <span>FPV</span><span class="ver">v0.97</span></h1>
+  <h1>Звіт <span>FPV</span><span class="ver">v0.98</span></h1>
   <button class="gear" onclick="openSettings()">⚙ Мої дані</button>
 </header>
 
@@ -163,11 +163,11 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
       </datalist>
     </div>
     <div class="row">
-      <div style="flex:2"><label>Дрон (зі складу)</label><select id="f-drone"></select></div>
+      <div style="flex:2"><label>Дрон (зі складу)</label><select id="f-drone" onfocus="this.dataset.v=this.value" onchange="zeroPick(this)"></select></div>
       <div><label>Дрон списати?</label><select id="f-lost"><option value="1">Так (−1)</option><option value="0">Ні</option></select></div>
     </div>
     <div class="row">
-      <div style="flex:2"><label>БК (зі складу)</label><select id="f-ammo"></select></div>
+      <div style="flex:2"><label>БК (зі складу)</label><select id="f-ammo" onfocus="this.dataset.v=this.value" onchange="zeroPick(this)"></select></div>
       <div><label>К-сть БК</label><input id="f-aqty" type="number" value="1" min="0" inputmode="numeric"></div>
     </div>
     <div id="f-ammo-x"></div>
@@ -1130,7 +1130,7 @@ function addDeliv(){
     }else if(dir==='in'){
       // ремфонд: борт без несправності не зливаємо з бортами, де несправність уже вказана
       let it=kind==='rem'?list.find(i=>same(i)&&!i.sn&&!i.fault):list.find(i=>same(i)&&!i.sn);
-      if(it){it.qty+=qty;}
+      if(it){if(it.qty<0)warn=`Записано. ${it.name}: було ${fq(it.qty)} → стало ${fq(it.qty+qty)}`;it.qty+=qty;}
       else{it={id:uid(),name,qty};if(unit!=='шт')it.unit=unit;if(kind==='rem')it.fault='';list.push(it);}
       if(kind==='rem'||kind==='gear')itemId=it.id; // точно знаємо, який запис чіпали (для відкату)
       appliedQty=qty;
@@ -1159,10 +1159,10 @@ function addDeliv(){
       }
       if(!it){warn='«'+name+'» немає на складі — записано без списання';}
       else{
-        const take=Math.min(it.qty,qty);
+        const had=it.qty,take=Math.max(0,Math.min(had,qty)); // з нуля чи мінуса не списуємо
         it.qty-=take;appliedQty=take;
         logStock('доставка (виїхало)',kind,name,-take,note);
-        if(take<qty)warn=`Записано. На складі було ${take} — списано ${take}`;
+        if(take<qty)warn=`Записано. На складі було ${fq(had)} — списано ${take}`;
       }
     }
   }
@@ -1225,7 +1225,8 @@ function delDeliv(id){
         if(!it){it={id:uid(),name:d.name,qty:0};if(d.itemSn)it.sn=d.itemSn;if(d.unit&&d.unit!=='шт')it.unit=d.unit;list.push(it);}
       }
       if(it){
-        if(d.dir==='in'){it.qty=Math.max(0,it.qty-aq);logStock('відкат доставки',d.kind,d.name,-aq,'видалення запису');}
+        // дрони й БК можуть бути в мінусі (списані вильотом) — віднімаємо точно; решта — не нижче нуля
+        if(d.dir==='in'){it.qty=d.kind==='drones'||d.kind==='ammo'?it.qty-aq:Math.max(0,it.qty-aq);logStock('відкат доставки',d.kind,d.name,-aq,'видалення запису');}
         else{it.qty+=aq;logStock('відкат доставки',d.kind,d.name,aq,'видалення запису');}
       }
     }
@@ -1373,8 +1374,8 @@ function toggleIntakeImport(){
 function intakeHint(r,v){
   if(r.id===null)return v>0?'<span style="color:var(--green)">нове</span>':'<span style="color:var(--amber)">нове, але 0 — не додаватиметься</span>';
   if(v===r.cur)return '';
-  if(v===0)return `<span style="color:var(--amber)">${intakeImp&&!r.matched?'нема у списку — ':''}${r.kind==='rem'?'прибрати з ремфонду':'стане 0'} (було ${r.cur})</span>`;
-  return `було ${r.cur}`;
+  if(v===0)return `<span style="color:var(--amber)">${intakeImp&&!r.matched?'нема у списку — ':''}${r.kind==='rem'?'прибрати з ремфонду':'стане 0'} (було ${fq(r.cur)})</span>`;
+  return `було ${fq(r.cur)}`;
 }
 function renderIntakeBody(){
   const el=document.getElementById('intake-body');
@@ -1695,7 +1696,7 @@ function addStock(){
     const qty=q||1;
     const drone=S.drones.find(i=>nkey(i.name)===nkey(n));
     if(drone){
-      const take=Math.min(drone.qty,qty);
+      const take=Math.max(0,Math.min(drone.qty,qty));
       drone.qty-=take;
       logStock('переведено в ремфонд','drones',drone.name,-take,fault);
       if(take<qty)toast(`У наявності було лише ${take} — переведено ${take}`);
@@ -1708,7 +1709,7 @@ function addStock(){
     const qty=q||1;
     const drone=S.drones.find(i=>nkey(i.name)===nkey(n));
     if(drone){
-      const take=Math.min(drone.qty,qty);
+      const take=Math.max(0,Math.min(drone.qty,qty));
       drone.qty-=take;
       logStock('переведено в не БГ','drones',drone.name,-take,'');
       if(take<qty)toast(`У наявності було лише ${take} — переведено ${take}`);
@@ -1801,24 +1802,24 @@ function remToNbg(id){
 function chQty(kind,id,d){
   const it=S[kind].find(i=>i.id===id);if(!it)return;
   const old=it.qty;
-  it.qty=Math.max(0,it.qty+d);
+  it.qty=d<0?Math.max(it.qty+d,Math.min(it.qty,0)):it.qty+d; // вручну нижче нуля не можна, але й мінус не зникає сам
   if(it.qty!==old)logStock('коригування',kind,it.name,it.qty-old,'вручну');
   save();renderStock();fillSelects();
 }
 function bulkQty(kind,id){
   const it=S[kind].find(i=>i.id===id);if(!it)return;
-  const ans=prompt(`«${it.name}» — зараз ${it.qty} шт.\nВведи зміну: +5 (додати) або -3 (відняти):`);
+  const ans=prompt(`«${it.name}» — зараз ${fq(it.qty)} шт.\nВведи зміну: +5 (додати) або -3 (відняти):`);
   if(ans===null)return;
   const d=parseInt(ans.replace(/\s+/g,''));
   if(isNaN(d)||d===0){toast('Введи число, напр. +5 або -3');return;}
   const old=it.qty;
-  it.qty=Math.max(0,it.qty+d);
+  it.qty=d<0?Math.max(it.qty+d,Math.min(it.qty,0)):it.qty+d;
   const applied=it.qty-old;
   if(applied!==0){
     logStock('коригування',kind,it.name,applied,'пакетно');
     if(applied!==d)toast(`Застосовано ${applied} (менше нуля не можна)`);
-    else toast(`${it.name}: ${old} → ${it.qty}`);
-  }
+    else toast(`${it.name}: ${fq(old)} → ${fq(it.qty)}`);
+  }else if(d<0)toast('Менше нуля вручну не можна');
   save();renderStock();fillSelects();
 }
 function delStock(kind,id){
@@ -1879,7 +1880,8 @@ function saveStockEdit(){
   const n=document.getElementById('e-name').value.trim().replace(/\s+/g,' ');
   if(!n){toast('Назва не може бути порожньою');return;}
   if(kind==='rem'){remSaveEdit(it,n);return;}
-  const qty=Math.max(0,parseInt(document.getElementById('e-qty').value)||0);
+  let qty=parseInt(document.getElementById('e-qty').value);if(isNaN(qty))qty=0;
+  if(qty<0&&qty!==it.qty)qty=0; // мінус (після вильоту з нулем) лишається, лише якщо його не чіпали
   const eu=(document.getElementById('e-unit').value.trim()||'').replace(/\.$/,'');
   const unit=eu&&eu!=='шт'?eu:'';
   const sn=kind==='gear'?document.getElementById('e-sn').value.trim():(it.sn||'');
@@ -1993,7 +1995,7 @@ function renderStockSearch(q,el){
   if(!res.length){el.innerHTML='<div class="empty">Нічого не знайдено</div>';return;}
   el.innerHTML=`<div class="note" style="margin:0 0 6px">Знайдено: ${res.length}</div>`+res.map(({k,label,i})=>`<div class="item">
     <div class="nm">${esc(i.name)}<div style="font-size:12px;color:var(--muted);margin-top:2px">${label}${i.sn?' · SN: '+esc(i.sn):''}${i.fault?' · '+esc(i.fault):''}</div></div>
-    <div class="qty" onclick="bulkQty('${k}','${i.id}')" style="cursor:pointer;text-decoration:underline dotted var(--muted)">${i.qty}${i.unit?`<span style="font-size:11px;color:var(--muted)"> ${esc(i.unit)}</span>`:``}</div>
+    <div class="qty${i.qty<0?' zero':''}" onclick="bulkQty('${k}','${i.id}')" style="cursor:pointer;text-decoration:underline dotted var(--muted)">${fq(i.qty)}${i.unit?`<span style="font-size:11px;color:var(--muted)"> ${esc(i.unit)}</span>`:``}</div>
     <button class="del" style="color:var(--muted)" onclick="editStock('${k}','${i.id}')">✎</button>
   </div>`).join('');
 }
@@ -2062,7 +2064,7 @@ function renderStock(){
     return `<div class="item ${isLow?'low':''}">
     <div class="nm">${esc(i.name)}${i.sn?`<div style="font-family:var(--mono);font-size:12px;color:var(--muted);margin-top:2px">SN: ${esc(i.sn)}</div>`:''}</div>
     <button class="pm" onclick="chQty('${stockKind}','${i.id}',-1)">−</button>
-    <div class="qty ${i.qty===0?'zero':isLow?'low':''}" onclick="bulkQty('${stockKind}','${i.id}')" style="cursor:pointer;text-decoration:underline dotted var(--muted)">${i.qty}${i.unit?`<span style="font-size:11px;color:var(--muted)"> ${esc(i.unit)}</span>`:``}</div>
+    <div class="qty ${i.qty<=0?'zero':isLow?'low':''}" onclick="bulkQty('${stockKind}','${i.id}')" style="cursor:pointer;text-decoration:underline dotted var(--muted)">${fq(i.qty)}${i.unit?`<span style="font-size:11px;color:var(--muted)"> ${esc(i.unit)}</span>`:``}</div>
     <button class="pm" onclick="chQty('${stockKind}','${i.id}',1)">+</button>
     <button class="del" style="color:var(--muted)" onclick="editStock('${stockKind}','${i.id}')">✎</button>
     <button class="del" onclick="delStock('${stockKind}','${i.id}')">✕</button>
@@ -2178,9 +2180,32 @@ let editId=null;
 const GHOST_ID='__old__';
 // списки вибору у формі вильоту — як у звіті наявності: від більшої кількості, однакові — за назвою; нулі внизу
 const stockSorted=list=>(Array.isArray(list)?list:[]).slice().sort((x,y)=>(Number(y.qty)||0)-(Number(x.qty)||0)||String(x.name||'').localeCompare(String(y.name||''),'uk'));
-function fillSelects(){
+// кількість для показу: мінус — справжнім знаком (дрон/БК, списані вильотом, коли на складі вже був 0)
+const fq=q=>typeof q==='number'&&q<0?'−'+(-q):String(q??'');
+// нульові (і мінусові) позиції в списках форми вильоту сховані за пунктом «▾ Показати нульові (N)»;
+// видно завжди: вибрану зараз, ту, що у вильоті, який редагуєш/дублюєш; якщо в наявності нічого — видно все
+const ZERO_OPT='__zero';
+let showZero={drone:false,ammo:false};
+const pickList=(list,show,keep)=>{
+  const all=stockSorted(list);
+  if(show||!all.some(i=>Number(i.qty)>0))return {items:all,hidden:0};
+  const items=all.filter(i=>Number(i.qty)>0||keep.includes(i.id));
+  return {items,hidden:all.length-items.length};
+};
+const pickOpts=r=>r.items.map(i=>`<option value="${i.id}">${esc(i.name)} (${fq(i.qty)})</option>`).join('')
+  +(r.hidden?`<option value="${ZERO_OPT}">▾ Показати нульові (${r.hidden})</option>`:'');
+function zeroPick(sel){
+  if(sel.value!==ZERO_OPT){sel.dataset.v=sel.value;return;}
+  const prev=sel.dataset.v&&sel.dataset.v!==ZERO_OPT?sel.dataset.v:'';
+  const row=sel.closest('.ammo-x');
+  if(row){row.dataset.z='1';fillAmmoRow(row,prev);return;}
+  if(sel.id==='f-drone')showZero.drone=true;else showZero.ammo=true;
+  sel.value=prev;
+  fillSelects();
+}
+function fillSelects(want){
   const d=document.getElementById('f-drone'),a=document.getElementById('f-ammo');
-  const dv=d.value,av=a.value;
+  const dv=d.value===ZERO_OPT?'':d.value,av=a.value===ZERO_OPT?'':a.value;
   // редагуємо старий виліт, а його дрон/БК вже видалено зі складу — показуємо як було,
   // щоб виліт зберігся без підміни (склад для такої позиції не змінюється)
   const ef=editId?S.flights.find(x=>x.id===editId):null;
@@ -2188,25 +2213,26 @@ function fillSelects(){
     ?`<option value="${esc(ef.droneId||GHOST_ID)}">⚠ ${esc(ef.droneName)} — нема на складі</option>`:'';
   const ag=(ef&&ef.ammoName&&!S.ammo.some(i=>i.id===ef.ammoId))
     ?`<option value="${esc(ef.ammoId||GHOST_ID)}">⚠ ${esc(ef.ammoName)} — нема на складі</option>`:'';
-  d.innerHTML='<option value="">— обери дрон —</option>'+dg+stockSorted(S.drones).map(i=>`<option value="${i.id}">${esc(i.name)} (${i.qty})</option>`).join('');
-  a.innerHTML='<option value="">— без БК —</option>'+ag+stockSorted(S.ammo).map(i=>`<option value="${i.id}">${esc(i.name)} (${i.qty})</option>`).join('');
+  const keepD=[dv,ef&&ef.droneId,want&&want.drone].filter(Boolean),keepA=[av,ef&&ef.ammoId,want&&want.ammo].filter(Boolean);
+  d.innerHTML='<option value="">— обери дрон —</option>'+dg+pickOpts(pickList(S.drones,showZero.drone,keepD));
+  a.innerHTML='<option value="">— без БК —</option>'+ag+pickOpts(pickList(S.ammo,showZero.ammo,keepA));
   d.value=dv;a.value=av;
   document.querySelectorAll('#f-ammo-x .ammo-x').forEach(r=>fillAmmoRow(r));
 }
 // --- кілька БК на один виліт: додаткові рядки під основним БК ---
 function fillAmmoRow(row,val){
   const sel=row.querySelector('.ax-sel');
-  const v=val!==undefined?val:sel.value;
+  let v=val!==undefined?val:sel.value;if(v===ZERO_OPT)v='';
   // «привид»: при редагуванні старого вильоту цей БК уже видалено зі складу — показуємо як було
   const gid=row.dataset.gid||'',gname=row.dataset.gname||'';
   const ghost=(gid&&gname&&!S.ammo.some(i=>i.id===gid))?`<option value="${esc(gid)}">⚠ ${esc(gname)} — нема на складі</option>`:'';
-  sel.innerHTML='<option value="">— обери БК —</option>'+ghost+stockSorted(S.ammo).map(i=>`<option value="${i.id}">${esc(i.name)} (${i.qty})</option>`).join('');
+  sel.innerHTML='<option value="">— обери БК —</option>'+ghost+pickOpts(pickList(S.ammo,row.dataset.z==='1',v?[v]:[]));
   sel.value=v;
 }
 function addAmmoRow(){
   const row=document.createElement('div');
   row.className='row ammo-x';row.style.marginTop='8px';row.style.alignItems='center';
-  row.innerHTML=`<div style="flex:2"><select class="ax-sel"></select></div>
+  row.innerHTML=`<div style="flex:2"><select class="ax-sel" onfocus="this.dataset.v=this.value" onchange="zeroPick(this)"></select></div>
     <div><input class="ax-qty" type="number" min="1" value="1" inputmode="numeric"></div>
     <button type="button" class="del" title="Прибрати" onclick="this.closest('.ammo-x').remove()">✕</button>`;
   document.getElementById('f-ammo-x').appendChild(row);
@@ -2402,12 +2428,13 @@ function saveFlight(){
   const date=document.getElementById('f-date').value||todayISO();
   const t1=normTime(document.getElementById('f-t1').value.trim());
   const t2=normTime(document.getElementById('f-t2').value.trim());
-  const droneId=document.getElementById('f-drone').value;
+  const zv=v=>v===ZERO_OPT?'':v;
+  const droneId=zv(document.getElementById('f-drone').value);
   let lost=document.getElementById('f-lost').value==='1';
   const ftypeVal=document.getElementById('f-type').value;
   const noRet=ftypeVal==='bomber'?document.getElementById('f-noret').value.trim():'';
   if(noRet)lost=true; // причина неповернення = борт втрачено
-  const ammoId=document.getElementById('f-ammo').value;
+  const ammoId=zv(document.getElementById('f-ammo').value);
   const aq=Math.max(0,parseInt(document.getElementById('f-aqty').value)||0);
   const target=document.getElementById('f-target').value.trim();
   const grid=document.getElementById('f-grid').value.trim();
@@ -2441,7 +2468,7 @@ function saveFlight(){
   const allAmmo=[];
   if(ammo||keepAmmo)allAmmo.push({id:ammo?ammo.id:(old.ammoId||''),name:ammo?ammo.name:old.ammoName,qty:aq,it:ammo||null});
   for(const r of document.querySelectorAll('#f-ammo-x .ammo-x')){
-    const xid=r.querySelector('.ax-sel').value;
+    const xid=zv(r.querySelector('.ax-sel').value);
     const xq=Math.max(0,parseInt(r.querySelector('.ax-qty').value)||0);
     if(!xid||!xq)continue;                                   // порожній рядок — пропускаємо
     const it=S.ammo.find(i=>i.id===xid);
@@ -2452,11 +2479,12 @@ function saveFlight(){
     const dup=allAmmo.find(a=>(a.id&&a.id===x.id)||(!a.id&&!x.id&&nkey(a.name)===nkey(x.name)));
     if(dup)dup.qty+=x.qty;else allAmmo.push(x);
   }
-  if(!editId&&lost&&drone&&drone.qty===0){
-    if(!confirm(`«${drone.name}» — на складі 0 шт.\nСписати не буде з чого. Зберегти виліт як є?`))return;
+  // на складі вже 0 (або мінус) — списуємо в мінус: коли внесеш доставку, кількість вирівняється сама
+  if(!editId&&lost&&drone&&!(drone.qty>0)){
+    if(!confirm(`«${drone.name}» — на складі ${fq(drone.qty)} шт.\nПісля вильоту буде ${fq(drone.qty-1)}. Мінус зникне сам, коли внесеш доставку.\nЗберегти виліт?`))return;
   }
   if(!editId)for(const a of allAmmo){
-    if(a.it&&a.qty>a.it.qty&&!confirm(`«${a.it.name}» — на складі ${a.it.qty}, а списується ${a.qty}.\nСпишеться лише ${a.it.qty}. Продовжити?`))return;
+    if(a.it&&a.qty>a.it.qty&&!confirm(`«${a.it.name}» — на складі ${fq(a.it.qty)}, а списується ${a.qty}.\nПісля вильоту буде ${fq(a.it.qty-a.qty)}. Мінус зникне сам, коли внесеш доставку.\nЗберегти?`))return;
   }
   if(grid&&!looksLikeMgrs(grid)){
     if(!confirm(`Квадрат «${grid}» виглядає незвично для MGRS (зразок: 37U AB 12345 67890).\nЗберегти як є?`))return;
@@ -2478,8 +2506,9 @@ function saveFlight(){
   // списання — одним записом у лог на весь виліт
   const wr=[];
   if(!settled){
-    if(lost&&drone){drone.qty=Math.max(0,drone.qty-1);wr.push(`${drone.name} −1`);}
-    allAmmo.forEach(a=>{if(a.it&&a.qty>0){a.it.qty=Math.max(0,a.it.qty-a.qty);wr.push(`${a.it.name} −${a.qty}`);}});
+    // списуємо рівно стільки, скільки у вильоті, навіть у мінус — тоді і видалення вильоту поверне рівно це
+    if(lost&&drone){drone.qty-=1;wr.push(`${drone.name} −1`);}
+    allAmmo.forEach(a=>{if(a.it&&a.qty>0){a.it.qty-=a.qty;wr.push(`${a.it.name} −${a.qty}`);}});
   }
   if(wr.length)logStock('списано (виліт)','flight',wr.join(' · '),0,`${fmtDate(date)} ${t1}–${t2}`);
 
@@ -2519,6 +2548,7 @@ function restoreStock(f,why){
   if(rb.length)logStock('повернуто на склад','flight',rb.join(' · '),0,why||'видалення вильоту');
 }
 function clearForm(){
+  showZero={drone:false,ammo:false};
   ['f-t1','f-t2','f-target','f-grid','f-dist','f-loss','f-res-c','f-res-dist','f-noret'].forEach(i=>document.getElementById(i).value='');
   document.getElementById('f-dist-hint').textContent='';distManual=false;
   document.getElementById('f-aqty').value=1;
@@ -2530,7 +2560,7 @@ function clearForm(){
 }
 function editFlight(id){
   const f=S.flights.find(x=>x.id===id);if(!f)return;
-  editId=id;
+  editId=id;showZero={drone:false,ammo:false};
   document.getElementById('f-date').value=f.date;
   document.getElementById('f-t1').value=f.t1;
   document.getElementById('f-t2').value=f.t2;
@@ -2596,7 +2626,8 @@ function dupFlight(id){
   document.getElementById('f-date').value=f.date;
   document.getElementById('f-t1').value='';
   document.getElementById('f-t2').value='';
-  fillSelects();
+  showZero={drone:false,ammo:false};
+  fillSelects({drone:f.droneId,ammo:f.ammoId}); // дублюємо виліт з дроном/БК, яких уже 0, — їх видно й так
   document.getElementById('f-drone').value=f.droneId||'';
   document.getElementById('f-type').value=f.ftype||'fiber';
   document.getElementById('f-zhdun').value=f.zhdun?'1':'0';
