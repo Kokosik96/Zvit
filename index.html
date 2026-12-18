@@ -118,7 +118,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 <body>
 
 <header>
-  <h1>Звіт <span>FPV</span><span class="ver">v0.98</span></h1>
+  <h1>Звіт <span>FPV</span><span class="ver">v0.99</span></h1>
   <button class="gear" onclick="openSettings()">⚙ Мої дані</button>
 </header>
 
@@ -416,7 +416,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     <div class="row">
       <div><label>Дата</label><input type="date" id="d-date" onchange="renderDeliv()"></div>
       <div><label>Напрямок</label>
-        <select id="d-dir">
+        <select id="d-dir" onchange="fillDelivNames()">
           <option value="in">Приїхало (+)</option>
           <option value="out">Виїхало (−)</option>
         </select>
@@ -435,7 +435,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
         </select>
       </div>
       <div><label>Оновити склад?</label>
-        <select id="d-apply"><option value="1">Так</option><option value="0">Ні</option></select>
+        <select id="d-apply" onchange="fillDelivNames()"><option value="1">Так</option><option value="0">Ні</option></select>
       </div>
     </div>
     <div class="row">
@@ -1031,12 +1031,21 @@ async function undoImport(){
 
 /* ===== доставка ===== */
 const KIND_LABEL={ammo:'БК',drones:'Дрони',fuel:'Паливо',gear:'Майно',nbg:'Не БГ',rem:'Ремфонд',other:'Інше'};
+// «виїхало» зі зміною складу: лише те, що зараз є в цій категорії (дрони/БК можуть бути в мінусі — це «нема»)
+const delivStrict=()=>document.getElementById('d-dir')?.value==='out'&&document.getElementById('d-apply')?.value!=='0'&&document.getElementById('d-kind')?.value!=='other';
+const KIND_IN={drones:'у дронах',nbg:'у Не БГ',rem:'у ремфонді',ammo:'у БК',gear:'у майні',fuel:'у паливі'};
 function fillDelivNames(){
   const dl=document.getElementById('deliv-names');
   if(!dl)return;
   const kind=document.getElementById('d-kind')?.value||'ammo';
+  const strict=delivStrict();
   const set=new Set();
-  if(kind==='other'){
+  if(strict){
+    // з кількістю, як у «Наявності»: однакові назви (без регістру/пробілів) — одним рядком
+    const m=new Map();
+    (S[kind]||[]).forEach(i=>{const q=Number(i.qty);if(!(q>0))return;const k=nkey(i.name),e=m.get(k);if(e)e.q+=q;else m.set(k,{n:String(i.name||''),q,u:i.unit||'шт'});});
+    dl.innerHTML=[...m.values()].sort((a,b)=>b.q-a.q||a.n.localeCompare(b.n,'uk')).map(e=>`<option value="${esc(e.n)}">${fq(e.q)} ${esc(e.u)}</option>`).join('');
+  }else if(kind==='other'){
     (S.deliveries||[]).filter(d=>d.kind==='other').forEach(d=>set.add(d.name));
   }else{
     (S[kind]||[]).forEach(i=>set.add(i.name));
@@ -1044,10 +1053,10 @@ function fillDelivNames(){
     if(kind==='nbg'||kind==='rem')(S.drones||[]).forEach(i=>set.add(i.name));
     (S.deliveries||[]).filter(d=>d.kind===kind).forEach(d=>set.add(d.name));
   }
-  dl.innerHTML=[...set].sort((a,b)=>a.localeCompare(b,'uk')).map(n=>`<option value="${esc(n)}"></option>`).join('');
-  // майно: підказка серійників зі складу (зручно, коли щось виїжджає)
+  if(!strict)dl.innerHTML=[...set].sort((a,b)=>a.localeCompare(b,'uk')).map(n=>`<option value="${esc(n)}"></option>`).join('');
+  // майно: підказка серійників зі складу (зручно, коли щось виїжджає); «виїхало» — лише ті, що є
   const ds=document.getElementById('deliv-sns');
-  if(ds)ds.innerHTML=kind==='gear'?(S.gear||[]).filter(i=>i.sn).sort((a,b)=>(b.qty>0)-(a.qty>0)||String(a.name||'').localeCompare(String(b.name||''),'uk'))
+  if(ds)ds.innerHTML=kind==='gear'?(S.gear||[]).filter(i=>i.sn&&(!strict||i.qty>0)).sort((a,b)=>(b.qty>0)-(a.qty>0)||String(a.name||'').localeCompare(String(b.name||''),'uk'))
     .map(i=>`<option value="${esc(i.sn)}">${esc(i.name)}${i.qty>0?'':' · 0 шт.'}</option>`).join(''):'';
   const sw=document.getElementById('d-sn-wrap');if(sw)sw.style.display=kind==='gear'?'block':'none';
 }
@@ -1138,31 +1147,38 @@ function addDeliv(){
     }else if(kind==='rem'){
       // ремфонд: борти з різними несправностями — різні записи; списуємо по черзі, спершу борти без несправності
       const cands=list.filter(i=>same(i)&&i.qty>0).sort((a,b)=>(a.fault?1:0)-(b.fault?1:0));
-      if(!cands.length){warn='«'+name+'» немає в ремфонді — записано без списання';}
-      else{
-        let left=qty;
-        for(const it of cands){if(!left)break;const t=Math.min(it.qty,left);it.qty-=t;left-=t;remTaken.push({fault:it.fault||'',qty:t});}
-        appliedQty=qty-left;
-        logStock('доставка (виїхало)',kind,name,-appliedQty,note);
-        if(left)warn=`Записано. У ремфонді було ${appliedQty} — списано ${appliedQty}`;
-      }
+      // виїжджає лише те, що є (v0.99): нема чи мало — нічого не записуємо, форма лишається
+      const tot=cands.reduce((t,i)=>t+i.qty,0);
+      if(!tot){toast(`«${name}» нема ${KIND_IN.rem} — обери зі списку або постав «Оновити склад?» → Ні`,5000);return;}
+      if(qty>tot){toast(`«${cands[0].name}» ${KIND_IN.rem} лише ${tot} шт — впиши не більше або постав «Оновити склад?» → Ні`,5000);return;}
+      let left=qty;
+      for(const it of cands){if(!left)break;const t=Math.min(it.qty,left);it.qty-=t;left-=t;remTaken.push({fault:it.fault||'',qty:t});}
+      appliedQty=qty-left;
+      logStock('доставка (виїхало)',kind,name,-appliedQty,note);
     }else{
-      // шукаємо будь-яку позицію з такою назвою (з серійником теж)
-      let it=list.find(i=>same(i)&&!i.sn)||list.find(same);
+      // виїжджає лише те, що є (v0.99): нема чи мало — нічого не записуємо, форма лишається
+      const none=()=>toast(`«${name}» нема ${KIND_IN[kind]} — обери зі списку або постав «Оновити склад?» → Ні`,5000);
+      const few=(n,u,extra)=>toast(`«${name}» ${KIND_IN[kind]} лише ${fq(n)} ${u||'шт'}${extra||''} — впиши не більше або постав «Оновити склад?» → Ні`,5000);
       if(kind==='gear'){
         // майно без серійника в полі: спершу позиція без серійника; якщо на складі лише речі з серійниками —
         // одна є одна, а з кількох не вгадуємо, яку саме забрали
         const pos=list.filter(i=>same(i)&&i.qty>0);
         if(!pos.some(i=>!i.sn)&&pos.length>1){toast(`У «${pos[0].name}» на складі кілька серійників — впиши, який виїхав: ${pos.map(i=>i.sn).join(', ')}`,6000);return;}
-        it=pos.find(i=>!i.sn)||pos[0]||it;
-        if(it){itemId=it.id;if(it.sn)itemSn=it.sn;}
-      }
-      if(!it){warn='«'+name+'» немає на складі — записано без списання';}
-      else{
-        const had=it.qty,take=Math.max(0,Math.min(had,qty)); // з нуля чи мінуса не списуємо
-        it.qty-=take;appliedQty=take;
-        logStock('доставка (виїхало)',kind,name,-take,note);
-        if(take<qty)warn=`Записано. На складі було ${fq(had)} — списано ${take}`;
+        const it=pos.find(i=>!i.sn)||pos[0];
+        if(!it){none();return;}
+        if(qty>it.qty){few(it.qty,it.unit,!it.sn&&pos.length>1?' без серійника (решту впиши в поле серійника)':'');return;}
+        itemId=it.id;if(it.sn)itemSn=it.sn;
+        it.qty-=qty;appliedQty=qty;
+        logStock('доставка (виїхало)',kind,name,-qty,note);
+      }else{
+        // однакові назви (дублі) — списуємо по черзі, як і показано в підказці одним рядком
+        const cands=list.filter(i=>same(i)&&i.qty>0),tot=cands.reduce((t,i)=>t+i.qty,0);
+        if(!tot){none();return;}
+        if(qty>tot){few(tot,cands[0].unit);return;}
+        let left=qty;
+        for(const it of cands){if(!left)break;const t=Math.min(it.qty,left);it.qty-=t;left-=t;}
+        appliedQty=qty;
+        logStock('доставка (виїхало)',kind,name,-qty,note);
       }
     }
   }
@@ -1219,6 +1235,9 @@ function delDeliv(id){
       let it=d.itemId?list.find(i=>i.id===d.itemId)
              :list.find(i=>nkey(i.name)===nkey(d.name)&&!i.sn)
              ||list.find(i=>nkey(i.name)===nkey(d.name));
+      // ремфонд, приїхало: запис, куди додали борти, міг спорожніти (такі прибираються) і зʼявитись знову з новим id —
+      // знімаємо з такого самого борту без несправності (саме туди йде «приїхало»); з несправностями не чіпаємо
+      if(!it&&d.kind==='rem'&&d.itemId&&d.dir==='in')it=list.find(i=>nkey(i.name)===nkey(d.name)&&!i.sn&&!i.fault&&i.qty>0);
       // майно (з v0.96 — за id): позицію відтоді видалили — повертаємо те, що виїхало, окремою позицією
       if(!it&&d.kind==='gear'&&d.itemId&&d.dir==='out'){
         it=list.find(i=>nkey(i.name)===nkey(d.name)&&snKey(i.sn)===snKey(d.itemSn));
